@@ -19,8 +19,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
-import numpy as np
-
 
 class Tier(str, Enum):
     EASY     = "EASY"       # small model only
@@ -78,6 +76,9 @@ class ComplexityEstimator:
 
     @classmethod
     def _get_model(cls):
+        import os
+        if os.getenv("VERCEL"):
+            cls._embed_failed = True
         if cls._model is None and not cls._embed_failed:
             try:
                 from sentence_transformers import SentenceTransformer
@@ -123,6 +124,7 @@ class ComplexityEstimator:
 
         model = self._get_model()
         if model is not None:
+            import numpy as np
             vec = model.encode(query, normalize_embeddings=False)
             norm = float(np.linalg.norm(vec))
             norm_score = min(norm / 18.0, 1.0)
