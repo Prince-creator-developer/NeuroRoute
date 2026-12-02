@@ -144,12 +144,9 @@ class DynamicRouter:
             steps.append(RouterStep(id="audio", component=Component.AUDIO, model_id="whisper-1", timeout_ms=15_000))
             pre_deps.append("audio")
 
-        if flags.get("needs_calculator") and (tier != Tier.EASY or flags.get("needs_calculator")):
-            # Attach zero-cost calculator even on easy/moderate math queries when helpful
-            if tier != Tier.EASY or any(w in flags for w in ["needs_calculator"]):
-                if tier in (Tier.MODERATE, Tier.HARD, Tier.CRITICAL):
-                    steps.append(RouterStep(id="calculator", component=Component.CALCULATOR, cost_weight=0.0, timeout_ms=2_000))
-                    pre_deps.append("calculator")
+        if flags.get("needs_calculator"):
+            steps.append(RouterStep(id="calculator", component=Component.CALCULATOR, cost_weight=0.0, timeout_ms=2_000))
+            pre_deps.append("calculator")
 
         if flags.get("needs_retrieval") or tier in (Tier.MODERATE, Tier.CRITICAL):
             if tier != Tier.EASY:

@@ -1,13 +1,12 @@
 """
-Large LLM Handler — OpenAI GPT-4o
+Large LLM Handler — OpenAI GPT-4o (with Gemini / local fallback)
 """
 from __future__ import annotations
 
-from models._client import get_openai_client, compute_cost
+from models._client import call_chat_llm
 
 
 async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, int, float]:
-    client = get_openai_client()
     model = model_id or "gpt-4o"
 
     context_blocks = []
@@ -23,8 +22,7 @@ async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, 
             context_blocks.append(f"[{label}]\n{val}")
 
     user_content = "\n\n".join(context_blocks + [f"Question: {query}"])
-
-    resp = await client.chat.completions.create(
+    return await call_chat_llm(
         model=model,
         messages=[
             {
@@ -36,9 +34,8 @@ async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, 
             },
             {"role": "user", "content": user_content},
         ],
+        query=query,
+        ctx=ctx,
         max_tokens=1024,
         temperature=0.2,
     )
-    text = (resp.choices[0].message.content or "").strip()
-    tokens = resp.usage.total_tokens if resp.usage else 0
-    return text, tokens, compute_cost(model, tokens)

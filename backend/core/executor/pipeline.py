@@ -166,8 +166,10 @@ class PipelineExecutor:
             })
 
             nxt = next_tier(route.tier)
+            in_fallback = "[Mode: Local grounded fallback" in res.final_answer
             can_escalate = (
                 auto_escalate
+                and not in_fallback
                 and res.confidence.should_escalate
                 and nxt is not None
                 and remaining_budget >= 0.001

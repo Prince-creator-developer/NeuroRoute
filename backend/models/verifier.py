@@ -1,18 +1,16 @@
 """
-Verifier Handler — Cross-checks the primary answer for factual errors,
-hallucinations, and logical gaps.
+Verifier Handler — Cross-checks the primary answer for factual errors and gaps.
 """
 from __future__ import annotations
 
-from models._client import get_openai_client, compute_cost
+from models._client import call_chat_llm
 
 
 async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, int, float]:
-    client = get_openai_client()
     model = model_id or "gpt-4o-mini"
     primary_ans = ctx.get("llm_large") or ctx.get("llm_medium") or ctx.get("llm_small") or ""
 
-    resp = await client.chat.completions.create(
+    return await call_chat_llm(
         model=model,
         messages=[
             {
@@ -28,9 +26,9 @@ async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, 
                 "content": f"Question: {query}\n\nCandidate Answer:\n{primary_ans}",
             },
         ],
+        query=query,
+        ctx=ctx,
         max_tokens=256,
         temperature=0.0,
+        role="verifier",
     )
-    text = (resp.choices[0].message.content or "").strip()
-    tokens = resp.usage.total_tokens if resp.usage else 0
-    return text, tokens, compute_cost(model, tokens)
