@@ -13,8 +13,13 @@ OLLAMA_BASE = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
 
 async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, int, float]:
-    if await _ollama_available():
-        return await _run_ollama(query, ctx, model_id or "llama3.2:1b")
+    target_model = model_id or "llama3.2:1b"
+    available_model = await _find_ollama_model(target_model)
+    if available_model:
+        try:
+            return await _run_ollama(query, ctx, available_model)
+        except Exception:
+            pass
 
     calc = ctx.get("calculator", "")
     user_msg = f"[Calculator]\n{calc}\n\nQuestion: {query}" if calc else query
@@ -31,13 +36,20 @@ async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, 
     )
 
 
-async def _ollama_available() -> bool:
+async def _find_ollama_model(preferred: str) -> str | None:
     try:
         async with httpx.AsyncClient(timeout=1.5) as c:
             r = await c.get(f"{OLLAMA_BASE}/api/tags")
-            return r.status_code == 200
+            if r.status_code != 200:
+                return None
+            models = [m.get("name", "") for m in r.json().get("models", [])]
+            if not models:
+                return None
+            if preferred in models:
+                return preferred
+            return models[0]
     except Exception:
-        return False
+        return None
 
 
 async def _run_ollama(query: str, ctx: dict, model: str) -> tuple[str, int, float]:
