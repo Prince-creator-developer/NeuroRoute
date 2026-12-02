@@ -11,7 +11,7 @@ export default function Header() {
         </div>
         <div className="flex items-center gap-3 text-xs text-gray-500">
           <span className="px-2 py-1 rounded bg-gray-800">SNH-AI-02</span>
-          <a href="http://localhost:8000/docs" target="_blank" rel="noreferrer"
+          <a href="/api/docs" target="_blank" rel="noreferrer"
              className="hover:text-gray-300 transition-colors">API Docs ↗</a>
         </div>
       </div>

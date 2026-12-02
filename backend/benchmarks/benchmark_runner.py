@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -30,7 +31,7 @@ SAMPLE_QUERIES = [
     ("Calculate the compound interest on $10,000 at 5% for 10 years.", "HARD"),
 ]
 
-API_URL = "http://localhost:8000/api/query"
+API_URL = os.getenv("NEUROROUTE_API_URL", "http://localhost:8000/api/query")
 
 
 async def run_neuroroute(query: str, client: httpx.AsyncClient) -> dict:

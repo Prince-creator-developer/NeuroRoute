@@ -16,8 +16,11 @@ from core.executor.pipeline import PipelineExecutor
 def test_health_endpoint():
     with TestClient(app) as client:
         r = client.get("/health")
+        r_api = client.get("/api/health")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
+    assert r_api.status_code == 200
+    assert r_api.json()["status"] == "ok"
 
 
 def test_complexity_tiers_and_flags():

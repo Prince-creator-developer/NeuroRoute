@@ -37,6 +37,8 @@ async def run(query: str, ctx: dict, params: dict, model_id: str) -> tuple[str, 
 
 
 async def _find_ollama_model(preferred: str) -> str | None:
+    if os.getenv("VERCEL") and not os.getenv("OLLAMA_BASE_URL"):
+        return None
     try:
         async with httpx.AsyncClient(timeout=1.5) as c:
             r = await c.get(f"{OLLAMA_BASE}/api/tags")

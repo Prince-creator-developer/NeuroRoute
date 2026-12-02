@@ -3,6 +3,8 @@ RAG Tool — FAISS-based retrieval over backend/data/corpus/*.txt
 """
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -13,7 +15,11 @@ from langchain_community.document_loaders import DirectoryLoader, TextLoader
 from langchain_core.documents import Document
 
 CORPUS_DIR = Path(__file__).parent.parent / "data" / "corpus"
-INDEX_PATH = Path(__file__).parent.parent / "data" / "faiss_index"
+INDEX_PATH = (
+    Path(tempfile.gettempdir()) / "neuroroute_faiss_index"
+    if os.getenv("VERCEL")
+    else Path(__file__).parent.parent / "data" / "faiss_index"
+)
 EMBED_MODEL = "all-MiniLM-L6-v2"
 
 _store: Optional[FAISS] = None

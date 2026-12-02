@@ -19,6 +19,9 @@ app = FastAPI(
     title="NeuroRoute",
     description="Self-Optimizing AI Inference Architecture (SNH-AI-02)",
     version="2.0.0",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+    openapi_url="/api/openapi.json",
 )
 
 app.add_middleware(
@@ -30,9 +33,11 @@ app.add_middleware(
 )
 
 app.include_router(api_router, prefix="/api")
+app.include_router(metrics_router, prefix="/api/metrics")
 app.include_router(metrics_router, prefix="/metrics")
 
 
 @app.get("/health")
+@app.get("/api/health")
 async def health():
     return {"status": "ok", "service": "neuroroute", "version": "2.0.0"}
