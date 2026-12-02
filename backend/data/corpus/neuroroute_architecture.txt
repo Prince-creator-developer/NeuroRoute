@@ -1,0 +1,5 @@
+NeuroRoute Architecture Overview
+- NeuroRoute replaces static Input -> Model -> Output pipelines with Input -> Complexity Estimator -> Dynamic DAG Router -> Parallel Executor -> Confidence Scorer -> Escalation / Termination.
+- Easy factual queries run on small local or mini models in ~120-250 ms at near-zero cost.
+- Moderate queries attach FAISS RAG retrieval to ground responses before medium-tier inference.
+- Critical and high-risk queries compose RAG, live web search, large reasoning models, and an independent verifier before returning.

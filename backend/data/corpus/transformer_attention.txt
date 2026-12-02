@@ -1,0 +1,5 @@
+Transformer Attention Mechanisms & Efficiency
+- Self-Attention computes pairwise token interactions with O(N^2) time and memory complexity.
+- FlashAttention tiles Q, K, V blocks in SRAM to reduce HBM memory traffic and speed up exact attention by 2-4x.
+- Grouped-Query Attention (GQA) shares key/value heads across query head groups, cutting KV-cache memory during autoregressive decoding.
+- Speculative decoding uses a small draft model to propose tokens verified in parallel by a large target model.

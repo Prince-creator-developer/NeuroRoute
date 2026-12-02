@@ -1,0 +1,4 @@
+Regulatory & Compliance Reference (HIPAA & GDPR)
+- HIPAA Security Rule mandates administrative, physical, and technical safeguards for electronic Protected Health Information (ePHI). Breaches affecting 500+ individuals require HHS and media notification within 60 days.
+- GDPR Article 33 requires supervisory authority breach notification within 72 hours where feasible, and fines can reach up to 4% of global annual turnover or EUR 20 million.
+- Financial fraud combined with healthcare data exposure triggers dual regulatory reporting under both healthcare privacy authorities and financial anti-fraud statutes.

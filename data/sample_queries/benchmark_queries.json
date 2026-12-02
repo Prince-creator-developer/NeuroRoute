@@ -1,0 +1,12 @@
+[
+  { "query": "What is 2 + 2?",                                     "expected_tier": "EASY" },
+  { "query": "Hi",                                                   "expected_tier": "EASY" },
+  { "query": "What is the capital of Germany?",                      "expected_tier": "EASY" },
+  { "query": "Explain photosynthesis simply.",                        "expected_tier": "EASY" },
+  { "query": "Summarize LLM hallucination research.",                 "expected_tier": "MODERATE" },
+  { "query": "Compare Python and Rust for systems programming.",      "expected_tier": "MODERATE" },
+  { "query": "Debug this: def fib(n): return fib(n-1)+fib(n-2)",    "expected_tier": "MODERATE" },
+  { "query": "What are GDPR implications for small SaaS companies?", "expected_tier": "HARD" },
+  { "query": "Calculate compound interest $10k at 5% for 10 years.", "expected_tier": "HARD" },
+  { "query": "Analyze HIPAA breach involving financial fraud.",        "expected_tier": "CRITICAL" }
+]

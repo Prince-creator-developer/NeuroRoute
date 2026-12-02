@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  @apply bg-gray-950 text-gray-100 font-sans;
+}
+
+.tier-EASY     { @apply bg-green-500/20  text-green-400  border border-green-500/30; }
+.tier-MODERATE { @apply bg-yellow-500/20 text-yellow-400 border border-yellow-500/30; }
+.tier-HARD     { @apply bg-orange-500/20 text-orange-400 border border-orange-500/30; }
+.tier-CRITICAL { @apply bg-red-500/20    text-red-400    border border-red-500/30; }
+
+.conf-HIGH     { @apply text-green-400; }
+.conf-MEDIUM   { @apply text-yellow-400; }
+.conf-LOW      { @apply text-orange-400; }
+.conf-VERY_LOW { @apply text-red-400; }
