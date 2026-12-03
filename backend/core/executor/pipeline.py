@@ -2,8 +2,8 @@
 Pipeline Executor
 ─────────────────
 Walks the Route DAG by topological generation (running independent steps
-in parallel with asyncio.gather), scores confidence, and supports automatic
-escalation to stronger tiers when confidence is below threshold and budget allows.
+in parallel with asyncio.gather), records Gantt timing offsets, scores
+confidence, and supports automatic escalation to stronger tiers.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from core.complexity_estimator.estimator import ComplexityResult, Tier
 from core.router.dynamic_router import Component, DynamicRouter, Route, RouterStep, next_tier
 from core.confidence.scorer import ConfidenceScorer, ConfidenceResult
 
-# Fixed GPT-4o baseline reference per query (typical production single-model baseline)
 FIXED_BASELINE_LATENCY_MS = 1850.0
 FIXED_BASELINE_COST_USD   = 0.0085
 
@@ -30,6 +29,8 @@ class StepResult:
     component: Component
     output: str
     latency_ms: float
+    layer: int = 0
+    start_offset_ms: float = 0.0
     tokens_used: int = 0
     cost_usd: float = 0.0
     error: Optional[str] = None
@@ -49,6 +50,9 @@ class ExecutionResult:
     escalation_history: List[dict]
     route_reasoning: str
     graph_json: dict
+    policy_mode: str = "balanced"
+    budget_utilization_pct: float = 0.0
+    verifier_verdict: Optional[str] = None
     baseline_cost_usd: float = FIXED_BASELINE_COST_USD
     baseline_latency_ms: float = FIXED_BASELINE_LATENCY_MS
     cost_saved_pct: float = 0.0
@@ -66,28 +70,34 @@ class PipelineExecutor:
         query: str,
         route: Route,
         initial_context: Optional[Dict[str, Any]] = None,
+        policy_mode: str = "balanced",
+        offset_base_ms: float = 0.0,
     ) -> ExecutionResult:
         t0 = time.perf_counter()
         context: Dict[str, Any] = dict(initial_context or {})
         step_results: List[StepResult] = []
         step_map = {s.id: s for s in route.steps}
 
-        # Execute each topological generation concurrently
-        for generation in nx.topological_generations(route.graph):
+        for gen_idx, generation in enumerate(nx.topological_generations(route.graph)):
+            gen_start_ms = round(offset_base_ms + (time.perf_counter() - t0) * 1000, 2)
             coros = []
-            gen_steps = [step_map[nid] for nid in generation]
-            for step in gen_steps:
+            for nid in generation:
+                step = step_map[nid]
                 dep_outputs = {dep: context.get(dep, "") for dep in step.depends_on}
                 merged_ctx = {**context, "dep_outputs": dep_outputs, "query": query}
-                coros.append(self._run_step(step, query, merged_ctx))
+                coros.append(self._run_step(step, query, merged_ctx, layer=gen_idx, start_offset_ms=gen_start_ms))
 
             gen_results = await asyncio.gather(*coros)
             for res in gen_results:
                 step_results.append(res)
                 context[res.step_id] = res.output
 
-        final_output = step_results[-1].output if step_results else ""
+        final_output = self._select_final_output(context, step_results)
         verifier_out = context.get("verifier")
+        verdict = None
+        if verifier_out:
+            verdict = "UNVERIFIED" if "UNVERIFIED" in verifier_out.upper() else "VERIFIED"
+
         confidence = self._confidence_scorer.score(final_output, query, verifier_out)
 
         total_ms = round((time.perf_counter() - t0) * 1000, 2)
@@ -114,9 +124,20 @@ class PipelineExecutor:
             escalation_history=[],
             route_reasoning=route.reasoning,
             graph_json=self._graph_to_json(route),
+            policy_mode=policy_mode,
+            budget_utilization_pct=route.budget_utilization_pct,
+            verifier_verdict=verdict,
             cost_saved_pct=cost_saved_pct,
             latency_saved_pct=lat_saved_pct,
         )
+
+    @staticmethod
+    def _select_final_output(context: Dict[str, Any], step_results: List[StepResult]) -> str:
+        for key in ("aggregator", "llm_large", "llm_medium", "llm_small"):
+            val = context.get(key)
+            if val:
+                return val
+        return step_results[-1].output if step_results else ""
 
     async def execute_with_escalation(
         self,
@@ -127,10 +148,6 @@ class PipelineExecutor:
         auto_escalate: bool = True,
         initial_context: Optional[Dict[str, Any]] = None,
     ) -> ExecutionResult:
-        """
-        Execute initial route; if confidence < threshold and budget allows,
-        automatically escalate to the next tier until confident or terminated.
-        """
         current_tier = complexity.tier
         initial_tier = current_tier
         remaining_budget = max_budget_usd
@@ -147,8 +164,15 @@ class PipelineExecutor:
                 query,
                 flags=complexity.flags,
                 max_budget_usd=remaining_budget,
+                policy_mode=complexity.policy_mode,
             )
-            res = await self.execute(query, route, initial_context=initial_context)
+            res = await self.execute(
+                query,
+                route,
+                initial_context=initial_context,
+                policy_mode=complexity.policy_mode,
+                offset_base_ms=total_latency,
+            )
             last_result = res
 
             all_steps.extend(res.steps)
@@ -187,6 +211,7 @@ class PipelineExecutor:
         lat_saved_pct = round(
             (FIXED_BASELINE_LATENCY_MS - total_latency) / FIXED_BASELINE_LATENCY_MS * 100, 1
         )
+        budget_util = round(min((total_cost / max_budget_usd) * 100, 100.0), 1) if max_budget_usd > 0 else 0.0
 
         return ExecutionResult(
             final_answer=last_result.final_answer,
@@ -201,11 +226,21 @@ class PipelineExecutor:
             escalation_history=escalation_history,
             route_reasoning=last_result.route_reasoning,
             graph_json=last_result.graph_json,
+            policy_mode=complexity.policy_mode,
+            budget_utilization_pct=budget_util,
+            verifier_verdict=last_result.verifier_verdict,
             cost_saved_pct=cost_saved_pct,
             latency_saved_pct=lat_saved_pct,
         )
 
-    async def _run_step(self, step: RouterStep, query: str, ctx: dict) -> StepResult:
+    async def _run_step(
+        self,
+        step: RouterStep,
+        query: str,
+        ctx: dict,
+        layer: int = 0,
+        start_offset_ms: float = 0.0,
+    ) -> StepResult:
         t0 = time.perf_counter()
         handler = self._handlers.get(step.component)
 
@@ -215,6 +250,8 @@ class PipelineExecutor:
                 component=step.component,
                 output=f"[No handler for {step.component}]",
                 latency_ms=0.0,
+                layer=layer,
+                start_offset_ms=start_offset_ms,
                 error="missing_handler",
             )
 
@@ -236,6 +273,8 @@ class PipelineExecutor:
             component=step.component,
             output=output,
             latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+            layer=layer,
+            start_offset_ms=start_offset_ms,
             tokens_used=tokens,
             cost_usd=cost,
             error=error_msg,
@@ -268,7 +307,6 @@ class PipelineExecutor:
 
     @staticmethod
     def _graph_to_json(route: Route) -> dict:
-        # Compute topological layer depth for clean DAG visualization
         depth: Dict[str, int] = {}
         for gen_idx, gen in enumerate(nx.topological_generations(route.graph)):
             for nid in gen:

@@ -1,5 +1,5 @@
 """
-RAG Tool — Document retrieval over backend/data/corpus/*.txt
+RAG Tool — Document retrieval over backend/data/corpus/*.txt + runtime corporate docs.
 Uses FAISS when available locally, and falls back to a zero-dependency
 pure-Python TF-IDF cosine retriever in serverless environments (e.g. Vercel).
 """
@@ -11,7 +11,7 @@ import re
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 CORPUS_DIR = Path(__file__).parent.parent / "data" / "corpus"
 INDEX_PATH = (
@@ -23,6 +23,7 @@ EMBED_MODEL = "all-MiniLM-L6-v2"
 
 _faiss_store = None
 _faiss_unavailable = bool(os.getenv("VERCEL"))
+_runtime_docs: List[Dict[str, str]] = []
 _tfidf_chunks: Optional[List[Tuple[str, Counter]]] = None
 _idf_weights: Optional[dict[str, float]] = None
 
@@ -31,17 +32,71 @@ def _tokenize(text: str) -> List[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+def list_corpus_documents() -> List[Dict[str, str]]:
+    """Return metadata & previews for all indexed corporate corpus documents."""
+    docs: List[Dict[str, str]] = []
+    if CORPUS_DIR.exists():
+        for txt_file in sorted(CORPUS_DIR.glob("**/*.txt")):
+            content = txt_file.read_text(encoding="utf-8", errors="ignore").strip()
+            docs.append({
+                "id": txt_file.stem,
+                "title": txt_file.name,
+                "source": "repository",
+                "chars": len(content),
+                "preview": content[:220],
+            })
+    for rdoc in _runtime_docs:
+        docs.append({
+            "id": rdoc["id"],
+            "title": rdoc["title"],
+            "source": "runtime",
+            "chars": len(rdoc["content"]),
+            "preview": rdoc["content"][:220],
+        })
+    return docs
+
+
+def add_corpus_document(title: str, content: str) -> Dict[str, str]:
+    """
+    Add a custom corporate document to the live RAG corpus and invalidate caches.
+    Persists to disk locally when writable; keeps in-memory on read-only Vercel.
+    """
+    global _tfidf_chunks, _idf_weights, _faiss_store
+    safe_name = re.sub(r"[^a-zA-Z0-9_\-]+", "_", title.strip()).strip("_") or "custom_doc"
+    doc_entry = {"id": safe_name.lower(), "title": f"{safe_name}.txt", "content": content.strip()}
+
+    if not os.getenv("VERCEL"):
+        try:
+            CORPUS_DIR.mkdir(parents=True, exist_ok=True)
+            target = CORPUS_DIR / f"{safe_name}.txt"
+            target.write_text(content.strip(), encoding="utf-8")
+        except OSError:
+            _runtime_docs.append(doc_entry)
+    else:
+        _runtime_docs.append(doc_entry)
+
+    _tfidf_chunks = None
+    _idf_weights = None
+    _faiss_store = None
+    return {
+        "id": doc_entry["id"],
+        "title": doc_entry["title"],
+        "chars": len(doc_entry["content"]),
+    }
+
+
 def _load_corpus_chunks() -> List[str]:
-    if not CORPUS_DIR.exists():
-        return ["NeuroRoute knowledge corpus."]
     chunks: List[str] = []
-    for txt_file in sorted(CORPUS_DIR.glob("**/*.txt")):
-        content = txt_file.read_text(encoding="utf-8", errors="ignore").strip()
-        if not content:
-            continue
-        # Split into overlapping ~500-char chunks along paragraph/line boundaries
-        paragraphs = [p.strip() for p in content.split("\n\n") if p.strip()]
-        chunks.extend(paragraphs if paragraphs else [content])
+    if CORPUS_DIR.exists():
+        for txt_file in sorted(CORPUS_DIR.glob("**/*.txt")):
+            content = txt_file.read_text(encoding="utf-8", errors="ignore").strip()
+            if not content:
+                continue
+            paragraphs = [p.strip() for p in content.split("\n\n") if p.strip()]
+            chunks.extend(paragraphs if paragraphs else [content])
+    for rdoc in _runtime_docs:
+        paragraphs = [p.strip() for p in rdoc["content"].split("\n\n") if p.strip()]
+        chunks.extend(paragraphs if paragraphs else [rdoc["content"]])
     return chunks or ["NeuroRoute knowledge corpus."]
 
 
@@ -91,7 +146,7 @@ def _tfidf_search(query: str, k: int = 3) -> str:
 
 def _try_faiss_search(query: str, k: int = 3) -> Optional[str]:
     global _faiss_store, _faiss_unavailable
-    if _faiss_unavailable:
+    if _faiss_unavailable or _runtime_docs:
         return None
     try:
         from langchain_community.vectorstores import FAISS

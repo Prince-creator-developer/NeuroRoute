@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { ArrowUpRight, Sparkles, ShieldAlert, TrendingDown } from 'lucide-react'
+import { ArrowUpRight, Sparkles, ShieldAlert, TrendingDown, CheckCircle2 } from 'lucide-react'
 
 export default function ResultPanel({ result, loading }) {
   if (loading && !result) {
@@ -24,13 +24,29 @@ export default function ResultPanel({ result, loading }) {
           <h2 className="font-semibold text-xs text-gray-400 uppercase tracking-widest">
             Inference Output
           </h2>
+          {result.request_id && (
+            <span className="text-[10px] font-mono text-gray-500 bg-gray-950 px-2 py-0.5 rounded border border-gray-800">
+              {result.request_id}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {result.verifier_verdict && (
+            <span className={clsx(
+              'flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-mono border',
+              result.verifier_verdict === 'VERIFIED'
+                ? 'bg-emerald-950/60 text-emerald-400 border-emerald-700/50'
+                : 'bg-red-950/60 text-red-400 border-red-700/50'
+            )}>
+              <CheckCircle2 className="w-3 h-3" />
+              {result.verifier_verdict}
+            </span>
+          )}
           <span className={clsx('text-xs px-2.5 py-0.5 rounded-full font-mono font-semibold', `tier-${result.tier}`)}>
             {result.tier}
           </span>
           <span className={clsx('text-xs font-mono font-semibold', `conf-${result.confidence_label}`)}>
-            {(result.confidence_score * 100).toFixed(0)}% confidence ({result.confidence_label})
+            {(result.confidence_score * 100).toFixed(0)}% ({result.confidence_label})
           </span>
         </div>
       </div>
@@ -46,13 +62,13 @@ export default function ResultPanel({ result, loading }) {
       )}
 
       {/* Savings banner vs Fixed GPT-4o */}
-      <div className="flex items-center justify-between gap-2 text-xs bg-emerald-950/40 border border-emerald-800/50 text-emerald-300 rounded-lg px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-emerald-950/40 border border-emerald-800/50 text-emerald-300 rounded-lg px-3 py-2">
         <div className="flex items-center gap-1.5">
           <TrendingDown className="w-4 h-4 shrink-0" />
-          <span>vs Fixed GPT-4o Baseline (${result.baseline_cost_usd?.toFixed(4)} / {result.baseline_latency_ms} ms):</span>
+          <span>vs Fixed GPT-4o (${result.baseline_cost_usd?.toFixed(4)} / {result.baseline_latency_ms} ms):</span>
         </div>
         <div className="font-mono font-semibold">
-          {result.cost_saved_pct}% cost saved · {result.latency_saved_pct > 0 ? `${result.latency_saved_pct}% faster` : 'verified deep pass'}
+          {result.cost_saved_pct}% cost saved · {result.latency_saved_pct > 0 ? `${result.latency_saved_pct}% faster` : 'deep verified pass'}
         </div>
       </div>
 
@@ -62,14 +78,15 @@ export default function ResultPanel({ result, loading }) {
       </div>
 
       {/* Stats row */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
           { label: 'Total Latency', value: `${result.total_latency_ms.toFixed(0)} ms` },
           { label: 'Total Cost',    value: `$${result.total_cost_usd.toFixed(5)}` },
           { label: 'Tokens Used',   value: result.total_tokens.toLocaleString() },
+          { label: 'Budget Used',   value: `${result.budget_utilization_pct ?? 0}%` },
         ].map(({ label, value }) => (
           <div key={label} className="bg-gray-950 border border-gray-800 rounded-lg p-3 text-center">
-            <p className="text-xs text-gray-500 mb-1">{label}</p>
+            <p className="text-[11px] text-gray-500 mb-1">{label}</p>
             <p className="font-mono font-semibold text-sm text-gray-100">{value}</p>
           </div>
         ))}
@@ -78,14 +95,14 @@ export default function ResultPanel({ result, loading }) {
       {/* Complexity breakdown bars */}
       <div className="bg-gray-950/60 border border-gray-800 rounded-lg p-3 space-y-2">
         <div className="flex justify-between text-xs text-gray-400 font-mono mb-1">
-          <span>Complexity Score: {(result.complexity?.score * 100).toFixed(0)}%</span>
+          <span>Complexity: {(result.complexity?.score * 100).toFixed(0)}% · Policy: {result.policy_mode}</span>
           <span>Estimator: {result.complexity?.estimator_latency_ms ?? '—'} ms</span>
         </div>
         <div className="grid grid-cols-3 gap-3">
           {[
-            { name: 'Semantic', val: result.complexity?.semantic || 0 },
+            { name: 'Semantic',    val: result.complexity?.semantic || 0 },
             { name: 'Domain Risk', val: result.complexity?.domain || 0 },
-            { name: 'Ambiguity', val: result.complexity?.ambiguity || 0 },
+            { name: 'Ambiguity',   val: result.complexity?.ambiguity || 0 },
           ].map(({ name, val }) => (
             <div key={name}>
               <div className="flex justify-between text-[11px] text-gray-400 mb-1">
@@ -113,7 +130,7 @@ export default function ResultPanel({ result, loading }) {
       {result.should_escalate && (
         <div className="flex items-center gap-2 text-xs bg-red-950/40 border border-red-800 text-red-300 rounded-lg px-3 py-2">
           <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span>Confidence remained below threshold after termination. Human review advised.</span>
+          <span>Confidence remained below escalation threshold (55%). Enterprise audit review advised.</span>
         </div>
       )}
     </div>

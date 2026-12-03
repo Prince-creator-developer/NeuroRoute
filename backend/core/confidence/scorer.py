@@ -58,10 +58,14 @@ class ConfidenceScorer:
         self_rep = self._extract_self_reported(response)
         hedge = self._hedge_ratio(response)
         length_p = self._length_penalty(response, query)
-        verdict_mult = self._verifier_multiplier(verifier_output)
+        verdict_mult, unverified = self._verifier_multiplier(verifier_output)
 
         base = self_rep if self_rep is not None else max(0.25, 0.92 - hedge * 2.2)
         final = round(min(max(base * (1.0 - 0.25 * length_p) * verdict_mult, 0.0), 1.0), 4)
+
+        # An explicit UNVERIFIED audit always forces confidence below escalation threshold
+        if unverified:
+            final = min(final, 0.45)
 
         label = self._label(final)
         reason = (
@@ -75,7 +79,7 @@ class ConfidenceScorer:
             self_reported=self_rep,
             hedge_ratio=round(hedge, 4),
             reasoning=reason,
-            should_escalate=final < self.ESCALATION_THRESHOLD,
+            should_escalate=unverified or (final < self.ESCALATION_THRESHOLD),
         )
 
     @staticmethod
@@ -113,15 +117,15 @@ class ConfidenceScorer:
         return 0.0
 
     @staticmethod
-    def _verifier_multiplier(verifier_output: Optional[str]) -> float:
+    def _verifier_multiplier(verifier_output: Optional[str]) -> tuple[float, bool]:
         if not verifier_output:
-            return 1.0
+            return 1.0, False
         upper = verifier_output.upper()
         if "UNVERIFIED" in upper:
-            return 0.60
+            return 0.50, True
         if "VERIFIED" in upper:
-            return 1.05
-        return 0.95
+            return 1.05, False
+        return 0.95, False
 
     @staticmethod
     def _label(score: float) -> str:

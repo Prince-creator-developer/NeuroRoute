@@ -5,6 +5,7 @@ Dynamically composes a DAG (Directed Acyclic Graph) of RouterSteps
 per query based on:
   • Complexity Tier (EASY | MODERATE | HARD | CRITICAL)
   • Detected modality & tool flags (RAG, Web Search, Calculator, Vision, Audio)
+  • Corporate Policy Mode (balanced | cost_saver | high_assurance)
   • Computational budget constraint (max_budget_usd)
 """
 
@@ -52,6 +53,7 @@ class Route:
     estimated_latency_ms: int
     reasoning: str
     budget_adjusted: bool = False
+    budget_utilization_pct: float = 0.0
 
 
 TIER_ORDER = [Tier.EASY, Tier.MODERATE, Tier.HARD, Tier.CRITICAL]
@@ -99,27 +101,36 @@ class DynamicRouter:
         query: str,
         flags: Optional[dict] = None,
         max_budget_usd: float = 0.05,
+        policy_mode: str = "balanced",
     ) -> Route:
         flags = flags or {}
         effective_tier = tier
         budget_adjusted = False
-        budget_note = ""
+        notes: List[str] = []
 
-        # Enforce computational budget before building DAG
-        if max_budget_usd < 0.006 and effective_tier in (Tier.HARD, Tier.CRITICAL):
+        # Account for mandatory modality costs when checking budget headroom
+        modality_cost = (
+            (self.COST_TABLE[Component.VISION] if flags.get("needs_vision") else 0.0)
+            + (self.COST_TABLE[Component.AUDIO] if flags.get("needs_audio") else 0.0)
+        )
+        llm_budget = max(0.0, max_budget_usd - modality_cost)
+
+        if llm_budget < 0.0055 and effective_tier in (Tier.HARD, Tier.CRITICAL):
             effective_tier = Tier.MODERATE
             budget_adjusted = True
-            budget_note = f" (budget-capped ${max_budget_usd:.4f} → downgraded to MODERATE)"
-        elif max_budget_usd < 0.0015 and effective_tier == Tier.MODERATE:
+            notes.append(f"budget-capped ${max_budget_usd:.4f} → MODERATE")
+        if llm_budget < 0.0010 and effective_tier == Tier.MODERATE:
             effective_tier = Tier.EASY
             budget_adjusted = True
-            budget_note = f" (budget-capped ${max_budget_usd:.4f} → downgraded to EASY)"
+            notes.append(f"budget-capped ${max_budget_usd:.4f} → EASY")
 
-        steps = self._compose_steps(effective_tier, flags, max_budget_usd)
+        steps = self._compose_steps(effective_tier, flags, max_budget_usd, policy_mode)
         graph = self._build_graph(steps)
         cost = round(sum(self.COST_TABLE[s.component] for s in steps), 6)
         lat = self._critical_path_latency(graph, steps)
-        reason = self._explain(effective_tier, steps) + budget_note
+        util = round(min((cost / max_budget_usd) * 100, 100.0), 1) if max_budget_usd > 0 else 100.0
+        note_str = f" ({'; '.join(notes)})" if notes else ""
+        reason = self._explain(effective_tier, steps) + note_str
 
         return Route(
             tier=effective_tier,
@@ -129,13 +140,19 @@ class DynamicRouter:
             estimated_latency_ms=lat,
             reasoning=reason,
             budget_adjusted=budget_adjusted,
+            budget_utilization_pct=util,
         )
 
-    def _compose_steps(self, tier: Tier, flags: dict, max_budget_usd: float) -> List[RouterStep]:
+    def _compose_steps(
+        self,
+        tier: Tier,
+        flags: dict,
+        max_budget_usd: float,
+        policy_mode: str,
+    ) -> List[RouterStep]:
         steps: List[RouterStep] = []
         pre_deps: List[str] = []
 
-        # 1. Dynamic tool & modality pre-processing nodes (run in parallel!)
         if flags.get("needs_vision"):
             steps.append(RouterStep(id="vision", component=Component.VISION, model_id="gpt-4o-mini", timeout_ms=15_000))
             pre_deps.append("vision")
@@ -148,17 +165,18 @@ class DynamicRouter:
             steps.append(RouterStep(id="calculator", component=Component.CALCULATOR, cost_weight=0.0, timeout_ms=2_000))
             pre_deps.append("calculator")
 
-        if flags.get("needs_retrieval") or tier in (Tier.MODERATE, Tier.CRITICAL):
-            if tier != Tier.EASY:
-                steps.append(RouterStep(id="rag", component=Component.RAG, cost_weight=0.0, timeout_ms=3_000))
-                pre_deps.append("rag")
+        if (flags.get("needs_retrieval") or tier in (Tier.MODERATE, Tier.CRITICAL)) and tier != Tier.EASY:
+            steps.append(RouterStep(id="rag", component=Component.RAG, cost_weight=0.0, timeout_ms=3_000))
+            pre_deps.append("rag")
 
-        if flags.get("needs_web_search") or tier in (Tier.HARD, Tier.CRITICAL):
-            if tier in (Tier.HARD, Tier.CRITICAL) or (tier == Tier.MODERATE and flags.get("needs_web_search")):
+        if (
+            tier in (Tier.HARD, Tier.CRITICAL)
+            or (tier == Tier.MODERATE and flags.get("needs_web_search"))
+        ):
+            if policy_mode != "cost_saver" or flags.get("needs_web_search"):
                 steps.append(RouterStep(id="web_search", component=Component.WEB_SEARCH, cost_weight=0.0, timeout_ms=6_000))
                 pre_deps.append("web_search")
 
-        # 2. Primary reasoning LLM tier
         if tier == Tier.EASY:
             llm_id = "llm_small"
             steps.append(
@@ -196,9 +214,13 @@ class DynamicRouter:
                 )
             )
 
-        # 3. Verification + Aggregation for CRITICAL (or when explicitly flagged & within budget)
-        wants_verify = tier == Tier.CRITICAL or flags.get("needs_verification")
-        if wants_verify and max_budget_usd >= 0.007:
+        current_cost = sum(self.COST_TABLE[s.component] for s in steps)
+        wants_verify = (
+            tier == Tier.CRITICAL
+            or flags.get("needs_verification")
+            or (policy_mode == "high_assurance" and tier in (Tier.HARD, Tier.CRITICAL))
+        )
+        if wants_verify and (current_cost + self.COST_TABLE[Component.VERIFIER] <= max_budget_usd):
             steps.append(
                 RouterStep(
                     id="verifier",
